@@ -1359,10 +1359,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    host = os.environ.get("HOST", "127.0.0.1")
+    host = os.environ.get("HOST", "0.0.0.0")
     server = ThreadingHTTPServer((host, PORT), Handler)
     server.daemon_threads = True
-    print(f"Oráculo Invest rodando em http://localhost:{PORT}")
+    print(f"Oráculo Invest rodando em http://{host}:{PORT}")
     print("Pressione Ctrl+C para encerrar.")
     try:
         server.serve_forever()
