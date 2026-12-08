@@ -147,6 +147,9 @@ $('#overlay').addEventListener('click', () => $('#sidebar').classList.remove('op
 $$('#mainNav .nav-item').forEach(a => a.addEventListener('click', () => $('#sidebar').classList.remove('open')));
 
 window.addEventListener('hashchange', route);
+// Perfil alterado no modal: redesenha a página com os dados do perfil ativo,
+// sem recarregar o documento (a saudação é atualizada na hora pelo dashboard).
+document.addEventListener('profilechange', () => { currentRoute = ''; route(); });
 if (!location.hash) location.replace('#/dashboard');
 initTooltips();
 Store.hydrate().then(() => route()).then(health);

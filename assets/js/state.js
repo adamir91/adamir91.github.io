@@ -38,6 +38,12 @@ function refreshAvatar() {
   btn.title = p ? `${p.personName} · ${p.walletName}` : 'Investidor padrão · escolher perfil';
 }
 
+// Avisa a interface (saudação, avatar e dados por perfil) que o perfil ativo mudou,
+// sem exigir recarregamento da página.
+function notifyProfileChange() {
+  if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('profilechange'));
+}
+
 export const Store = {
   // Perfis (pessoa + carteira) e isolamento das operações pelo profile_id ativo.
   profiles() { return read(PROFILES_KEY, []); },
@@ -53,6 +59,7 @@ export const Store = {
   switchProfile(id) {
     write(PROFILE_KEY, id || null);
     refreshAvatar();
+    notifyProfileChange();
   },
   async createProfile(personName, walletName) {
     const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -63,6 +70,7 @@ export const Store = {
     write(scopedKey(PORT_KEY), []);
     hydrated = true;
     refreshAvatar();
+    notifyProfileChange();
     await this.syncToBackend();
     return profile;
   },
@@ -85,6 +93,7 @@ export const Store = {
     } catch { /* servidor indisponível: continua com os dados locais */ }
     hydrated = true;
     refreshAvatar();
+    notifyProfileChange();
     this.syncToBackend();
   },
 
@@ -204,13 +213,11 @@ async function openProfileModal() {
     if (id === activeProfileId()) { closeModal(); return; }
     Store.switchProfile(id);
     closeModal();
-    location.reload();
   });
   $('#profileDefault').onclick = () => {
     if (!activeProfileId()) { closeModal(); return; }
     Store.switchProfile(null);
     closeModal();
-    location.reload();
   };
   $('#profileCreate').onclick = async () => {
     const person = $('#profilePerson').value.trim();
@@ -219,7 +226,6 @@ async function openProfileModal() {
     await Store.createProfile(person, wallet);
     closeModal();
     toast(`Carteira “${wallet}” criada`);
-    location.reload();
   };
   document.querySelectorAll('#modal [data-close]').forEach(b => b.onclick = closeModal);
 }

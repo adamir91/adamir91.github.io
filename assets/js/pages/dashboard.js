@@ -6,6 +6,32 @@ import { $, esc, icon, money, number, price, pct, deltaHTML, compact, skeleton, 
 
 const MOVERS = ['PETR4.SA', 'VALE3.SA', 'ITUB4.SA', 'BBAS3.SA', 'BBDC4.SA', 'WEGE3.SA', 'ABEV3.SA', 'B3SA3.SA', 'CMIG4.SA', 'LREN3.SA', 'PRIO3.SA', 'JBSS3.SA'];
 
+// Nome exibido na saudação: primeiro nome da pessoa do perfil ativo.
+// Sem perfil selecionado (carteira padrão), mantém o fallback "investidor".
+function greetingName() {
+  const p = Store.activeProfile();
+  const name = String(p?.personName || p?.walletName || '').trim().split(/\s+/)[0];
+  return name || 'investidor';
+}
+
+function greetingText() {
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+  return `${greet}, `;
+}
+
+export function greetingHTML() {
+  return `${greetingText()}<em id="greetingName">${esc(greetingName())}</em>`;
+}
+
+// Atualiza a saudação já presente na tela ao trocar/criar/limpar perfil.
+export function updateGreeting() {
+  const el = document.getElementById('greetingName');
+  if (el) el.textContent = greetingName();
+}
+
+document.addEventListener('profilechange', updateGreeting);
+
 function kpi(label, value, delta, sparkData, iconName, color, source) {
   return `<article class="card kpi">
     <div class="kpi-top"><span class="kpi-label">${esc(label)}</span><span class="kpi-icon" style="color:${color};background:${color}1f">${icon(iconName)}</span></div>
@@ -30,11 +56,9 @@ function quoteRow(q, withStar = true) {
 async function render(view) {
   const watched = Store.watchlist();
   const holdings = Store.holdings();
-  const hour = new Date().getHours();
-  const greet = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
   view.innerHTML = pageHead(
     'Visão geral',
-    `${greet}, <em>investidor</em>`,
+    greetingHTML(),
     `Panorama do mercado em ${dateBR(new Date().toISOString())} · cotações e indicadores de fontes públicas, atualizados automaticamente.`,
     `<button class="btn" id="dashRefresh">${icon('refresh')} Atualizar</button><a class="btn primary" href="#/carteira">${icon('wallet')} Minha carteira</a>`
   ) + `<div class="marquee" id="tickerStrip"><div class="marquee-track">${Array.from({ length: 2 }, () => Array.from({ length: 12 }, () => `<div class="skeleton" style="width:130px;height:18px;display:inline-block;margin:0 15px"></div>`).join('')).join('')}</div></div>
