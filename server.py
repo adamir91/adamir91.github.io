@@ -3,7 +3,8 @@
 """
 Oráculo Invest — servidor de dados de mercado.
 
-Usa apenas a biblioteca padrão do Python. Atua como:
+Usa a biblioteca padrão do Python, com psycopg opcional para persistir a
+carteira em Postgres. Atua como:
   1. servidor de arquivos estáticos da aplicação;
   2. proxy/cache de APIs públicas (Yahoo Finance, Google Finance, CoinGecko,
      Banco Central, Fundamentus, Google News e Binance), evitando problemas de CORS;
@@ -18,6 +19,7 @@ Nenhum número é inventado: todos os valores vêm das fontes consultadas.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import email.utils
 import gzip
@@ -36,6 +38,21 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent
+
+# Carrega um .env local sem dependências externas. Valores já presentes no
+# ambiente (os.environ) têm prioridade sobre os do arquivo.
+_env_path = ROOT / ".env"
+if _env_path.is_file():
+    for _raw in _env_path.read_text("utf-8").splitlines():
+        _line = _raw.strip()
+        if not _line or _line.startswith("#") or "=" not in _line:
+            continue
+        _key, _value = (part.strip() for part in _line.split("=", 1))
+        if len(_value) >= 2 and _value[0] == _value[-1] and _value[0] in ("'", '"'):
+            _value = _value[1:-1]
+        if _key:
+            os.environ.setdefault(_key, _value)
+
 CACHE_DIR = ROOT / "cache"
 CACHE_DIR.mkdir(exist_ok=True)
 PORT = int(os.environ.get("PORT", "8001"))
@@ -1140,21 +1157,49 @@ DATA_DIR.mkdir(exist_ok=True)
 DB_FILE = DATA_DIR / "portfolio.json"
 DEFAULT_PROFILE_ID = "default"
 
+# Persistência em Postgres é opcional: psycopg só é importado quando uma das
+# variáveis de conexão estiver definida (via ambiente ou .env).
+DATABASE_DSN = (
+    os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_URL_POOLED") or ""
+).strip()
+if DATABASE_DSN:
+    import psycopg
+    from psycopg.types.json import Jsonb
+else:
+    psycopg = None
+    Jsonb = None
+
+_DB_TABLE_READY = False
+
+
+def _db_execute(sql: str, params=None, fetch: bool = False):
+    """Executa SQL, criando a tabela app_state na primeira chamada."""
+    global _DB_TABLE_READY
+    with _lock:
+        with contextlib.closing(psycopg.connect(DATABASE_DSN)) as conn:
+            with conn:
+                with conn.cursor() as cur:
+                    if not _DB_TABLE_READY:
+                        cur.execute(
+                            "CREATE TABLE IF NOT EXISTS app_state ("
+                            "id TEXT PRIMARY KEY, "
+                            "payload JSONB NOT NULL, "
+                            "updated_at TIMESTAMPTZ DEFAULT NOW())"
+                        )
+                    cur.execute(sql, params)
+                    row = cur.fetchone() if fetch else None
+            _DB_TABLE_READY = True
+    return row
+
 
 def _profile_id(value) -> str:
     pid = str(value or "").strip()[:80]
     return pid or DEFAULT_PROFILE_ID
 
 
-def load_portfolio() -> dict:
-    """Carrega o banco, migrando o formato antigo (raiz) para o perfil padrão."""
-    if not DB_FILE.exists():
-        return {"profiles": [], "activeProfileId": None, "byProfile": {}}
-    try:
-        db = json.loads(DB_FILE.read_text("utf-8"))
-        if not isinstance(db, dict):
-            db = {}
-    except Exception:
+def _normalize_db(db) -> dict:
+    """Migra o formato antigo (raiz) para o perfil padrão."""
+    if not isinstance(db, dict):
         db = {}
     profiles = db.get("profiles") if isinstance(db.get("profiles"), list) else []
     by = db.get("byProfile") if isinstance(db.get("byProfile"), dict) else {}
@@ -1163,6 +1208,26 @@ def load_portfolio() -> dict:
         if not legacy.get(key) and isinstance(db.get(key), list):
             legacy[key] = db[key]
     return {"profiles": profiles, "activeProfileId": db.get("activeProfileId"), "byProfile": by}
+
+
+def load_portfolio() -> dict:
+    """Carrega o estado das carteiras do Postgres ou, em fallback, do JSON."""
+    if DATABASE_DSN:
+        try:
+            row = _db_execute("SELECT payload FROM app_state WHERE id = 'portfolio'", fetch=True)
+            payload = row[0] if row else None
+            if isinstance(payload, (str, bytes)):
+                payload = json.loads(payload)
+            return _normalize_db(payload)
+        except Exception:
+            return {"profiles": [], "activeProfileId": None, "byProfile": {}}
+    if not DB_FILE.exists():
+        return {"profiles": [], "activeProfileId": None, "byProfile": {}}
+    try:
+        db = json.loads(DB_FILE.read_text("utf-8"))
+    except Exception:
+        db = {}
+    return _normalize_db(db)
 
 
 def profile_payload(db: dict, pid: str) -> dict:
@@ -1200,7 +1265,14 @@ def save_profile(pid: str, data: dict) -> bool:
                     entry.update(fields)
                 else:
                     db["profiles"].append({**fields, "createdAt": dt.datetime.now(dt.timezone.utc).isoformat()})
-            DB_FILE.write_text(json.dumps(db, ensure_ascii=False), encoding="utf-8")
+            if DATABASE_DSN:
+                _db_execute(
+                    "INSERT INTO app_state (id, payload) VALUES ('portfolio', %s) "
+                    "ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()",
+                    (Jsonb(db),),
+                )
+            else:
+                DB_FILE.write_text(json.dumps(db, ensure_ascii=False), encoding="utf-8")
         return True
     except Exception:
         return False
