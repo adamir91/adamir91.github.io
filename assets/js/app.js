@@ -1,5 +1,6 @@
 import { API } from './api.js';
 import { Store } from './state.js';
+import { maybeShowEntryScreen } from './entry.js';
 import { $, $$, esc, icon, debounce, timeAgo, toast, openModal, closeModal, skeleton, pageHead, initTooltips } from './ui.js';
 import { searchLocal, CRYPTO } from './universe.js';
 import { dashboard } from './pages/dashboard.js';
@@ -152,7 +153,12 @@ window.addEventListener('hashchange', route);
 document.addEventListener('profilechange', () => { currentRoute = ''; route(); });
 if (!location.hash) location.replace('#/dashboard');
 initTooltips();
-Store.hydrate().then(() => route()).then(health);
+// A tela de entrada bloqueia o uso até que um perfil seja criado/desbloqueado
+// nesta sessão (ou até o visitante escolher explorar sem carteira).
+Store.hydrate().then(async () => {
+  if (maybeShowEntryScreen()) currentRoute = ''; // redesenha o fundo sem perfil ativo
+  await route();
+}).then(health);
 setInterval(health, 120000);
 // Atualização automática do painel enquanto a aba estiver visível.
 setInterval(async () => {
